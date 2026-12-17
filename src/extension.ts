@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { registerItch } from './web/itch';
 import { registerI6PatchCommands } from './i6Patch';
 import * as path from 'path';
 import * as cp from 'child_process';
@@ -23,10 +24,15 @@ const LAST_LAUNCHED_STATE_KEY = 'beguile.lastLaunchedBglPath';
 const ENTRY_POINT_STATE_KEY = 'beguile.entryPoint';
 
 /** Push the current entry point to the language server (empty path clears it). No-op if the client isn't running. */
+const isBglPath = (p: string) => p.toLowerCase().endsWith('.bgl');
+/** A file that can be an entry point: Beguile source, or a plain Inform 6 game. */
+const isEntrySource = (p: string) => /\.(bgl|inf)$/i.test(p);
+
 function sendEntryPointToLsp(): void {
     if (!lspClient || lspClient.state !== State.Running) { return; }
     lspClient.sendNotification('beguile/setEntryPoint', {
-        uri: beguileEntryPoint ? vscode.Uri.file(beguileEntryPoint).toString() : '',
+        // An .inf entry point is for building only; #if resolution in .bgl files needs a .bgl root.
+        uri: beguileEntryPoint && isBglPath(beguileEntryPoint) ? vscode.Uri.file(beguileEntryPoint).toString() : '',
     });
 }
 
@@ -49,7 +55,7 @@ function resolveRunTarget(editor: vscode.TextEditor | undefined): string | undef
  * interpreter panel — a focused webview means there is no active text editor at all.
  * Reports the failure itself and returns undefined when nothing resolves.
  */
-function resolveLaunchSource(verb: 'play' | 'debug'): string | undefined {
+function resolveLaunchSource(verb: 'play' | 'debug' | 'export'): string | undefined {
     if (beguileEntryPoint && fs.existsSync(beguileEntryPoint)) { return beguileEntryPoint; }
 
     const editor = vscode.window.activeTextEditor;
@@ -130,6 +136,60 @@ function beguilerCommand(isDebug: boolean = false): { bin: string; args: string[
 }
 
 /** Return the most-recently-modified file among the candidates that exist. */
+/** Compile `bglPath` (no --debug) and find the story file it produced. `built` is false when the
+ *  compile failed; `storyPath` may then still name an earlier build. */
+async function buildStory(bglPath: string): Promise<{ built: boolean; storyPath?: string }> {
+    const { bin, args } = beguilerCommand();
+
+    // Compile the file with beguiler (no --debug for plain play).
+    // Use spawn (not exec) so stdout/stderr chunks interleave in the output channel
+    // in their real chronological order instead of being split into two post-facto blobs.
+    outputChannel.clear();
+    outputChannel.show(true);
+    const built = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `Compiling ${path.basename(bglPath)}…`, cancellable: false },
+        () => new Promise<void>((resolve, reject) => {
+            const argv = [...args, bglPath];
+            outputChannel.appendLine(`> ${shownCommand(bin, argv)}`);
+            const child = cp.spawn(bin, argv);
+            child.stdout.on('data', (chunk: Buffer) => outputChannel.append(chunk.toString()));
+            child.stderr.on('data', (chunk: Buffer) => outputChannel.append(chunk.toString()));
+            child.on('close', (code) => {
+                if (code !== 0) {
+                    vscode.window.showErrorMessage('beguiler failed — see Beguile output panel for details.');
+                    reject(new Error(`beguiler exited with code ${code}`));
+                } else {
+                    resolve();
+                }
+            });
+            child.on('error', (err) => {
+                vscode.window.showErrorMessage('beguiler failed to start — see Beguile output panel for details.');
+                reject(err);
+            });
+        })
+    ).then(() => true, () => false);   // the error is already shown
+
+    // Locate the story file (beguiler writes it into output/ by default, or alongside source)
+    // We re-derive the same path logic: check <bglDir>/output/<stem>.ulx, .z5 etc.
+    const bglDir = path.dirname(bglPath);
+    const stem = path.basename(bglPath, path.extname(bglPath));
+    const candidates = [
+        path.join(bglDir, 'output', stem + '.gblorb'),
+        path.join(bglDir, 'output', stem + '.ulx'),
+        path.join(bglDir, 'output', stem + '.zblorb'),
+        path.join(bglDir, 'output', stem + '.z5'),
+        path.join(bglDir, 'output', stem + '.z8'),
+        path.join(bglDir, stem + '.ulx'),
+        path.join(bglDir, stem + '.z5'),
+    ];
+
+    const storyPath = newestExisting(candidates);
+    if (!storyPath) {
+        vscode.window.showErrorMessage('Could not locate compiled story file. Check beguiler output.');
+    }
+    return { built, storyPath };
+}
+
 function newestExisting(candidates: string[]): string | undefined {
     let best: string | undefined;
     let bestMtime = -1;
@@ -249,10 +309,12 @@ export function activate(context: vscode.ExtensionContext) {
                 const linePrefix = ed.document.lineAt(pos.line).text.substring(0, pos.character);
                 // Cursor inside an unclosed include/path delimiter — either:
                 //   `#include`/`#includeI6`/`#mergeI6` <…> or "…"  (file/library completion), or
-                //   `includePaths = "…"` inside #beguilerSettings  (directory completion).
+                //   `includePaths = "…"` or `cover = "…"` inside #beguilerSettings  (folder or image completion).
                 // Tolerates the optional `?`/`@` markers. `[^"<>]*$` = no closing delimiter before
                 // the cursor (a closing quote AFTER the cursor is fine — linePrefix stops there).
-                if (/(#(include(i6)?|mergei6)\s*\??\s*@?\s*["<]|includepaths\s*=\s*")[^"<>]*$/i.test(linePrefix)) {
+                // Or a value just deleted from `name = …`, e.g. a #beguilerSettings value being replaced.
+                if (/(#(include(i6)?|mergei6)\s*\??\s*@?\s*["<]|(includepaths|cover)\s*=\s*")[^"<>]*$/i.test(linePrefix)
+                    || /^\s*[A-Za-z_]\w*\s*=\s*$/.test(linePrefix)) {
                     void vscode.commands.executeCommand('editor.action.triggerSuggest');
                 }
             }, 0);
@@ -265,61 +327,55 @@ export function activate(context: vscode.ExtensionContext) {
         if (!bglPath) { return; }
         lastLaunchedBglPath = bglPath;
         context.workspaceState.update(LAST_LAUNCHED_STATE_KEY, bglPath);
-        const { bin, args } = beguilerCommand();
-
-        // Compile the file with beguiler (no --debug for plain play).
-        // Use spawn (not exec) so stdout/stderr chunks interleave in the output channel
-        // in their real chronological order instead of being split into two post-facto blobs.
-        outputChannel.clear();
-        outputChannel.show(true);
-        await vscode.window.withProgress(
-            { location: vscode.ProgressLocation.Notification, title: `Compiling ${path.basename(bglPath)}…`, cancellable: false },
-            () => new Promise<void>((resolve, reject) => {
-                const argv = [...args, bglPath];
-                outputChannel.appendLine(`> ${shownCommand(bin, argv)}`);
-                const child = cp.spawn(bin, argv);
-                child.stdout.on('data', (chunk: Buffer) => outputChannel.append(chunk.toString()));
-                child.stderr.on('data', (chunk: Buffer) => outputChannel.append(chunk.toString()));
-                child.on('close', (code) => {
-                    if (code !== 0) {
-                        vscode.window.showErrorMessage('beguiler failed — see Beguile output panel for details.');
-                        reject(new Error(`beguiler exited with code ${code}`));
-                    } else {
-                        resolve();
-                    }
-                });
-                child.on('error', (err) => {
-                    vscode.window.showErrorMessage('beguiler failed to start — see Beguile output panel for details.');
-                    reject(err);
-                });
-            })
-        ).then(undefined, () => { /* error already shown */ return; });
-
-        // Locate the story file (beguiler writes it into output/ by default, or alongside source)
-        // We re-derive the same path logic: check <bglDir>/output/<stem>.ulx, .z5 etc.
-        const bglDir = path.dirname(bglPath);
-        const stem = path.basename(bglPath, path.extname(bglPath));
-        const candidates = [
-            path.join(bglDir, 'output', stem + '.gblorb'),
-            path.join(bglDir, 'output', stem + '.ulx'),
-            path.join(bglDir, 'output', stem + '.zblorb'),
-            path.join(bglDir, 'output', stem + '.z5'),
-            path.join(bglDir, 'output', stem + '.z8'),
-            path.join(bglDir, stem + '.ulx'),
-            path.join(bglDir, stem + '.z5'),
-        ];
-
-        const storyPath = newestExisting(candidates);
-        if (!storyPath) {
-            vscode.window.showErrorMessage('Could not locate compiled story file. Check beguiler output.');
-            return;
-        }
+        const { storyPath } = await buildStory(bglPath);
+        if (!storyPath) { return; }
 
         const { GamePanel } = await import('./gamePanel');
         GamePanel.create(context, storyPath);
     });
 
     context.subscriptions.push(playCommand);
+
+    // ── Beguile: Export for Web / Publish to itch.io ─────────────────────────
+    // Rebuild, then package the story as an itch.io-ready zip (index.html at its root) next to it.
+    const sourceFor = (resource?: vscode.Uri) =>
+        resource && isEntrySource(resource.fsPath) ? resource.fsPath : resolveLaunchSource('export');
+    const buildWebPackage = async (source: string) => {
+        const { built, storyPath } = await buildStory(source);
+        if (!built || !storyPath) { return undefined; }
+        try {
+            const { packageWeb } = await import('./web/packageWeb');
+            const { themeSetting } = await import('./themeUtils');
+            const r = packageWeb({
+                storyPath,
+                sourcePath: source,
+                nodeModules: path.join(context.extensionPath, 'node_modules'),
+                theme: themeSetting(),
+            });
+            outputChannel.appendLine(`Web package: ${r.zipPath}  ("${r.title}"${r.author ? ` by ${r.author}` : ''})`);
+            return r;
+        } catch (e) {
+            vscode.window.showErrorMessage(`Export for web failed: ${e instanceof Error ? e.message : String(e)}`);
+            return undefined;
+        }
+    };
+
+    context.subscriptions.push(vscode.commands.registerCommand('beguile.exportWeb', async (resource?: vscode.Uri) => {
+        const source = sourceFor(resource);
+        if (!source) { return; }
+        const r = await buildWebPackage(source);
+        if (!r) { return; }
+        const pick = await vscode.window.showInformationMessage(
+            `Packaged "${r.title}" for the web: ${path.basename(r.zipPath)}`, 'Reveal');
+        if (pick === 'Reveal') { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.zipPath)); }
+    }));
+
+    registerItch(context, {
+        output: outputChannel,
+        resolveSource: sourceFor,
+        entryPoint: () => beguileEntryPoint,
+        buildWebPackage,
+    });
 
     // ── Beguile: Debug ────────────────────────────────────────────────────────
     const debugCommand = vscode.commands.registerCommand('beguile.debug', async () => {
@@ -592,30 +648,23 @@ export function activate(context: vscode.ExtensionContext) {
     const refreshEntryUi = () => {
         const activeEditor = vscode.window.activeTextEditor;
         const activePath = activeEditor?.document.uri.fsPath;
-        const activeIsBgl = !!activePath &&
-            (activeEditor?.document.languageId === 'beguile' || activePath.toLowerCase().endsWith('.bgl'));
+        const activeIsBgl = !!activePath && isEntrySource(activePath);
         const activeIsEntry = sameFile(activePath, beguileEntryPoint);
         vscode.commands.executeCommand('setContext', 'beguile.entryPointPaths', beguileEntryPoint ? [beguileEntryPoint] : []);
 
-        if (activeIsEntry) {
-            // On the entry-point file → highlighted, one-click clear.
-            entryStatusItem.text = '$(rocket) Clear entry point';
-            entryStatusItem.tooltip = `This file is the Beguile entry point.\nF5 / Debug / Play compile it; included files resolve #if highlighting against it.\nClick to clear (return to “run whichever file is open”).`;
-            entryStatusItem.command = 'beguile.clearEntryPoint';
-            entryStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
+        if (beguileEntryPoint) {
+            // An entry point is set → its name, opening the entry-point menu (debug, play, export,
+            // publish…) from any file or panel; highlighted while its own file is active.
+            entryStatusItem.text = `$(rocket) ${path.basename(beguileEntryPoint)}`;
+            entryStatusItem.tooltip = `Beguile entry point: ${beguileEntryPoint}\nF5 / Debug / Play compile it; included files resolve #if highlighting against it.\nClick for Debug, Play, Export and more.`;
+            entryStatusItem.command = 'beguile.entryPointMenu';
+            entryStatusItem.backgroundColor = activeIsEntry ? new vscode.ThemeColor('statusBarItem.prominentBackground') : undefined;
             entryStatusItem.show();
         } else if (activeIsBgl) {
-            // On a .bgl that is NOT the entry point → set THIS file directly (no picker/dropdown).
+            // No entry point, on a source file → set THIS file directly (no picker/dropdown).
             entryStatusItem.text = '$(rocket) Set entry point';
             entryStatusItem.tooltip = `Set ${path.basename(activePath!)} as the Beguile entry point.\nF5 / Debug / Play will compile it, and included files resolve #if highlighting against it.`;
             entryStatusItem.command = { title: 'Set Entry Point', command: 'beguile.setEntryPoint', arguments: [vscode.Uri.file(activePath!)] };
-            entryStatusItem.backgroundColor = undefined;
-            entryStatusItem.show();
-        } else if (beguileEntryPoint) {
-            // Not on a .bgl, but an entry point is set → show it; clicking reveals/opens it.
-            entryStatusItem.text = `$(rocket) Beguile: ${path.basename(beguileEntryPoint)}`;
-            entryStatusItem.tooltip = `Beguile entry point: ${beguileEntryPoint}\nClick to reveal it.`;
-            entryStatusItem.command = 'beguile.revealEntryPoint';
             entryStatusItem.backgroundColor = undefined;
             entryStatusItem.show();
         } else {
@@ -645,14 +694,14 @@ export function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.commands.registerCommand('beguile.setEntryPoint', async (resource?: vscode.Uri) => {
             // Invoked from the editor/explorer context menu with a .bgl resource → set it directly.
-            if (resource && resource.fsPath && resource.fsPath.toLowerCase().endsWith('.bgl')) {
+            if (resource && resource.fsPath && isEntrySource(resource.fsPath)) {
                 await applyEntryPoint(resource.fsPath);
                 return;
             }
             // Otherwise present a picker: current file, every workspace .bgl, and a clear option.
             const items: (vscode.QuickPickItem & { fsPath?: string; action?: 'clear' })[] = [];
             const active = vscode.window.activeTextEditor;
-            if (active && active.document.languageId === 'beguile') {
+            if (active && isEntrySource(active.document.uri.fsPath)) {
                 items.push({ label: '$(file) Use current file', description: path.basename(active.document.uri.fsPath), fsPath: active.document.uri.fsPath });
             }
             const files = await vscode.workspace.findFiles('**/*.bgl', '**/node_modules/**', 500);
@@ -678,6 +727,33 @@ export function activate(context: vscode.ExtensionContext) {
     // Intentionally does nothing when clicked (the title-bar rocket is an indicator, not a button).
     context.subscriptions.push(
         vscode.commands.registerCommand('beguile.entryPointIndicator', () => { /* no-op: indicator only */ })
+    );
+
+    // The status-bar menu: everything that acts on the entry point, reachable without opening it.
+    context.subscriptions.push(
+        vscode.commands.registerCommand('beguile.entryPointMenu', async () => {
+            if (!beguileEntryPoint) { await vscode.commands.executeCommand('beguile.setEntryPoint'); return; }
+            const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+            const otherSource = activePath && isEntrySource(activePath) && !sameFile(activePath, beguileEntryPoint) ? activePath : undefined;
+            const butler = vscode.workspace.getConfiguration('Beguilex').get<string>('butlerPath')?.trim();
+            type Action = vscode.QuickPickItem & { command?: string; args?: unknown[] };
+            const items: Action[] = [
+                { label: '$(debug-alt) Debug', command: 'beguile.debug' },
+                { label: '$(play) Rebuild and Play', command: 'beguile.play' },
+                { label: 'Publish', kind: vscode.QuickPickItemKind.Separator },
+                { label: '$(package) Export for Web', command: 'beguile.exportWeb' },
+                ...(butler ? [
+                    { label: '$(cloud-upload) Publish to itch.io', command: 'beguile.publishItch' },
+                    { label: '$(globe) itch.io Pages…', command: 'beguile.manageItchPages' },
+                ] : []),
+                { label: 'Entry point', kind: vscode.QuickPickItemKind.Separator },
+                { label: '$(go-to-file) Reveal entry point', description: path.basename(beguileEntryPoint), command: 'beguile.revealEntryPoint' },
+                ...(otherSource ? [{ label: `$(rocket) Make ${path.basename(otherSource)} the entry point`, command: 'beguile.setEntryPoint', args: [vscode.Uri.file(otherSource)] }] : []),
+                { label: '$(close) Clear entry point', command: 'beguile.clearEntryPoint' },
+            ];
+            const pick = await vscode.window.showQuickPick(items, { title: `Entry point: ${path.basename(beguileEntryPoint)}` });
+            if (pick?.command) { await vscode.commands.executeCommand(pick.command, ...(pick.args ?? [])); }
+        })
     );
 
     // Reveal the entry-point file: open it in an editor and highlight it in the Explorer. Bound to

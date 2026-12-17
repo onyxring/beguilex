@@ -119,6 +119,23 @@
             ],
             "default": "auto",
             "description": "Color theme for the interpreter panels."
+          },
+          "Beguilex.itchTargets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[\\w-]+/[\\w-]+(:[\\w.-]+)?$",
+              "patternErrorMessage": "Expected yourname/your-game or yourname/your-game:channel"
+            },
+            "default": {},
+            "scope": "window",
+            "markdownDescription": "The itch.io page each entry point publishes to: the entry point's workspace-relative path → `yourname/your-game`, optionally with `:channel` (default `html5`). **Publish to itch.io** asks the first time; manage them with **Beguile: itch.io Pages…**."
+          },
+          "Beguilex.butlerPath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "Path to [butler](https://itch.io/docs/butler/), itch.io's upload tool, or the folder it is in. **Publish to itch.io** and **itch.io Pages…** appear once this points at an installed butler."
           }
         }
       },
@@ -362,6 +379,21 @@
         "command": "beguile.entryPointIndicator",
         "title": "Beguile: Entry Point",
         "icon": "$(rocket)"
+      },
+      {
+        "command": "beguile.exportWeb",
+        "title": "Beguile: Export for Web",
+        "icon": "$(package)"
+      },
+      {
+        "command": "beguile.publishItch",
+        "title": "Beguile: Publish to itch.io",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "beguile.manageItchPages",
+        "title": "Beguile: itch.io Pages…",
+        "icon": "$(globe)"
       }
     ],
     "menus": {
@@ -403,11 +435,19 @@
         },
         {
           "command": "beguile.entryPointIndicator",
-          "when": "resourceExtname == .bgl && resourcePath in beguile.entryPointPaths",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
           "group": "navigation@9"
         }
       ],
       "commandPalette": [
+        {
+          "command": "beguile.publishItch",
+          "when": "beguile.butlerRegistered"
+        },
+        {
+          "command": "beguile.manageItchPages",
+          "when": "beguile.butlerRegistered"
+        },
         {
           "command": "beguile.entryPointIndicator",
           "when": "false"
@@ -450,25 +490,55 @@
         },
         {
           "command": "beguile.setEntryPoint",
-          "when": "resourceExtname == .bgl && !(resourcePath in beguile.entryPointPaths)",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && !(resourcePath in beguile.entryPointPaths)",
           "group": "beguile@1"
         },
         {
           "command": "beguile.clearEntryPoint",
-          "when": "resourceExtname == .bgl && resourcePath in beguile.entryPointPaths",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
           "group": "beguile@1"
+        },
+        {
+          "command": "beguile.exportWeb",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.publishItch",
+          "when": "beguile.butlerRegistered && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.manageItchPages",
+          "when": "beguile.butlerRegistered && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
         }
       ],
       "explorer/context": [
         {
           "command": "beguile.setEntryPoint",
-          "when": "resourceExtname == .bgl && !(resourcePath in beguile.entryPointPaths)",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && !(resourcePath in beguile.entryPointPaths)",
           "group": "beguile@1"
         },
         {
           "command": "beguile.clearEntryPoint",
-          "when": "resourceExtname == .bgl && resourcePath in beguile.entryPointPaths",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
           "group": "beguile@1"
+        },
+        {
+          "command": "beguile.exportWeb",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.publishItch",
+          "when": "beguile.butlerRegistered && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.manageItchPages",
+          "when": "beguile.butlerRegistered && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
         }
       ]
     },

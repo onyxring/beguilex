@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+- **Export for Web**, from the entry point's status-bar menu or right-click menu,
+  rebuilds the game and packages it as a zip that plays in the browser with the
+  same interpreters as the Play panel, ready to upload to itch.io.
+  The page's title and author come from `#beguilerSettings`; its colors follow the
+  Interpreter Theme setting. The packager also runs from the command line.
+- **Publish to itch.io** builds, packages and uploads the game to its itch.io page
+  with butler, itch.io's upload tool, once `Beguilex.butlerPath` points at an
+  installed copy. Each entry point has its own page (the `Beguilex.itchTargets`
+  setting); **itch.io Pages…** lists, changes and removes them, and signs in or
+  out of itch.io.
+- Once an entry point is set, its name in the status bar opens a menu of what acts on
+  it (Debug, Rebuild and Play, Export, Publish, reveal or clear it) from any file or panel.
+- An Inform 6 `.inf` file can be the entry point, so plain Inform 6 games can be
+  exported and published too; their page title comes from the `Story` constant.
+- Play and Debug run Z-machine blorbs (`.zblorb`).
+- Save, restore and transcripts work in Z-machine games (they always reported
+  "Save failed").
+- Changing the Interpreter Theme setting updates open Play and Debug panels.
+
 ## [0.1.0-beta] - 2026-11-27
 
 - A **Create Patch** button on any open Inform 6 file, and **Create I6 Patch**,

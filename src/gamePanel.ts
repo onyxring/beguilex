@@ -25,8 +25,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import { resolveIsLight, themeColors } from './themeUtils';
-
-const Z_MACHINE_EXTS = new Set(['.z3', '.z5', '.z6', '.z8', '.zblorb']);
+import { INTERPRETER_FILES, PAGE_BODY, PAGE_CSS, START_SCRIPT, isZMachineStory, themeVars } from './web/playPage';
 
 export class GamePanel {
     static readonly viewType = 'beguile.gamePanel';
@@ -39,8 +38,7 @@ export class GamePanel {
     private disposables: vscode.Disposable[] = [];
 
     static create(context: vscode.ExtensionContext, storyPath: string): GamePanel {
-        const ext = path.extname(storyPath).toLowerCase();
-        const isZMachine = Z_MACHINE_EXTS.has(ext);
+        const isZMachine = isZMachineStory(storyPath);
         const nmRoot = path.join(context.extensionPath, 'node_modules');
         const title = `Play: ${path.basename(storyPath)}`;
 
@@ -97,7 +95,7 @@ export class GamePanel {
         );
         vscode.window.onDidChangeActiveColorTheme(() => sendTheme(), null, this.disposables);
         vscode.workspace.onDidChangeConfiguration(e => {
-            if (e.affectsConfiguration('beguile.interpreterTheme')) sendTheme();
+            if (e.affectsConfiguration('Beguilex.interpreterTheme')) sendTheme();
         }, null, this.disposables);
 
         // Wait for the document to announce itself rather than guessing at a delay — a reused
@@ -126,19 +124,9 @@ export class GamePanel {
 
     private buildHtml(context: vscode.ExtensionContext, isZMachine: boolean): string {
         const w = this.panel.webview;
-        const { bg, fg, inputClr, accentBg, markBg, loadClr } = themeColors(resolveIsLight());
-
-        const nm = (...parts: string[]): vscode.Uri =>
-            w.asWebviewUri(vscode.Uri.file(
-                path.join(context.extensionPath, 'node_modules', ...parts)
-            ));
-
-        const jqueryJs  = nm('quixe', 'src', 'quixe', 'lib', 'jquery-1.12.4.min.js');
-        const glkoteJs  = nm('quixe', 'src', 'quixe', 'lib', 'glkote.min.js');
-        const quixeJs   = nm('quixe', 'src', 'quixe', 'lib', 'quixe.min.js');
-        const glkoteCss = nm('quixe', 'src', 'quixe', 'media', 'i7-glkote.css');
-        const dialogCss = nm('quixe', 'src', 'quixe', 'media', 'dialog.css');
-        const zvmJs     = nm('ifvms', 'dist', 'zvm.js');
+        const nm = (file: readonly string[]): vscode.Uri =>
+            w.asWebviewUri(vscode.Uri.file(path.join(context.extensionPath, 'node_modules', ...file)));
+        const f = INTERPRETER_FILES;
 
         return /* html */`<!DOCTYPE html>
 <html lang="en">
@@ -153,133 +141,35 @@ export class GamePanel {
            img-src ${w.cspSource} data:;
            style-src ${w.cspSource} 'unsafe-inline';
            script-src ${w.cspSource} 'unsafe-inline' 'unsafe-eval';">
-<link rel="stylesheet" href="${glkoteCss}">
-<link rel="stylesheet" href="${dialogCss}">
+<link rel="stylesheet" href="${nm(f.glkoteCss)}">
+<link rel="stylesheet" href="${nm(f.dialogCss)}">
 <style>
-  :root {
-    --bgl-bg: ${bg}; --bgl-fg: ${fg}; --bgl-input: ${inputClr};
-    --bgl-accent: ${accentBg}; --bgl-mark: ${markBg}; --bgl-load: ${loadClr};
-  }
-  html, body {
-    height: 100%; width: 100%; margin: 0; padding: 0;
-    background: var(--bgl-bg);
-    color: var(--bgl-fg);
-  }
-
-  /* Centred game column, max 900px — matches Parchment's gameport layout */
-  #gameport {
-    bottom: 0; left: 0; right: 0; top: 0;
-    margin: 0 auto;
-    max-width: 900px;
-    position: absolute;
-    overflow: clip;
-  }
-
-  #windowport { height: 100%; position: relative; width: 100%; }
-
-  #loadingpane { color: var(--bgl-load); padding: 16px; font-family: monospace; text-align: center; top: 20%; position: absolute; width: 100%; }
-
-  .WindowFrame { background: var(--bgl-bg); }
-
-  .BufferWindow {
-    background: var(--bgl-bg);
-    color: var(--bgl-fg);
-    font-family: Georgia, serif;
-    font-size: 15px;
-    line-height: 1.4;
-    padding: 6px 10px;
-    overflow: scroll;
-    overflow-x: hidden;
-  }
-
-  .GridWindow {
-    background: var(--bgl-fg);
-    color: var(--bgl-bg);
-    font-family: "Lucida Console", "DejaVu Sans Mono", monospace;
-    font-size: 14px;
-    line-height: 18px;
-    padding: 6px 10px;
-    overflow: hidden;
-  }
-
-  .GridLine { white-space: pre; }
-
-  .Input { color: var(--bgl-input); font-weight: bold; border: none; margin: 0; padding: 0; outline: none; background: none; }
-  .BufferWindow .Input { font-family: Georgia, serif; font-size: 15px; }
-  .GridWindow   .Input { font-family: "Lucida Console", "DejaVu Sans Mono", monospace; font-size: 14px; }
-
-  /* Glk styles */
-  .Style_normal     { }
-  .Style_emphasized { font-style: italic; }
-  .Style_preformatted { font-family: "Lucida Console", "DejaVu Sans Mono", monospace; }
-  .Style_header     { font-weight: bold; font-size: 17px; }
-  .Style_subheader  { font-weight: bold; }
-  .Style_alert      { font-weight: bold; }
-  .Style_note       { font-style: italic; }
-  .Style_blockquote { background: var(--bgl-accent); }
-  .Style_input      { color: var(--bgl-input); font-weight: bold; }
-
-  .Style_reverse, span[class*="reverse"] { background: var(--bgl-accent); color: var(--bgl-fg); }
-
-  .InvisibleCursor { position: relative; padding-bottom: 14px; }
-  .MorePrompt { font-weight: bold; position: absolute; background: var(--bgl-accent); color: var(--bgl-fg); opacity: 0.8; padding: 2px 6px; border-radius: 4px; }
-  .PreviousMark { position: absolute; background: var(--bgl-mark); height: 2px; width: 12px; top: 0; right: 0; }
+  :root { ${themeVars(themeColors(resolveIsLight()))} }
+${PAGE_CSS}
 </style>
 <title>Beguile Game</title>
 </head>
 <body>
-<div id="gameport">
-  <div id="windowport"></div>
-  <div id="loadingpane">Loading…</div>
-  <div id="errorpane" style="display:none;"><div id="errorcontent"></div></div>
-</div>
+${PAGE_BODY}
 
-<script src="${jqueryJs}"></script>
-<script src="${glkoteJs}"></script>
-<script src="${quixeJs}"></script>
-${isZMachine ? `<script src="${zvmJs}"></script>` : ''}
+<script src="${nm(f.jquery)}"></script>
+<script src="${nm(f.glkote)}"></script>
+<script src="${nm(f.quixe)}"></script>
+${isZMachine ? `<script src="${nm(f.zvm)}"></script>` : ''}
+<script>${START_SCRIPT}</script>
 
 <script>
 (function () {
     var vscode = acquireVsCodeApi();
-
-    // GlkOte creates its input element only when the story first asks for input, so focus waits for it.
-    function focusGameInput(waitMs) {
-        var deadline = Date.now() + waitMs;
-        (function attempt() {
-            var el = document.querySelector('#windowport input');
-            if (el) { el.focus(); return; }
-            if (Date.now() < deadline) { setTimeout(attempt, 100); }
-        })();
-    }
 
     vscode.postMessage({ type: 'ready' });
     window.addEventListener('message', function (event) {
         var msg = event.data;
 
         if (msg.type === 'startGame') {
-            // Decode base64 → byte array. Use Uint8Array for ZVM (requires TypedArray/ArrayBuffer);
-            // plain Array is fine for Quixe.
-            var binary = atob(msg.storyBase64);
-            var storyArray = msg.isZMachine ? new Uint8Array(binary.length) : new Array(binary.length);
-            for (var i = 0; i < binary.length; i++) {
-                storyArray[i] = binary.charCodeAt(i);
-            }
-
-            /* ZVM is a class constructor; GiLoad expects a singleton with prepare()/resume()
-               on it directly, so instantiate first. ZVM.prepare() also requires options.Glk
-               (GiLoad only sets options.io, not options.Glk).
-               GiDispa is the Quixe/Glulx dispatch layer; ZVM has its own Glk bindings and
-               must not have GiDispa attached (it causes retain_array errors on line input). */
-            if (msg.isZMachine) { window.ZVM = new ZVM(); window.GiDispa = null; }
-            var vm  = msg.isZMachine ? ZVM : Quixe;
-            var glkOpt = msg.isZMachine ? { Glk: window.Glk } : {};
-
-            GiLoad.load_run(Object.assign({ vm: vm, use_query_story: false }, glkOpt), storyArray, 'array');
-            window.focus();
-            focusGameInput(10000);
+            bglStartGame(msg.storyBase64, msg.isZMachine);
         } else if (msg.type === 'focusInput') {
-            focusGameInput(2000);
+            bglFocusGameInput(2000);
         } else if (msg.type === 'setTheme') {
             var r = document.documentElement.style;
             r.setProperty('--bgl-bg',     msg.bg);

@@ -23,6 +23,7 @@ import * as vscode from 'vscode';
 import * as path   from 'path';
 import * as fs     from 'fs';
 import { resolveIsLight, themeColors } from './themeUtils';
+import { zcodeOf } from './web/playPage';
 
 let _outputChannel: vscode.OutputChannel | null = null;
 export function setDebugPanelOutputChannel(ch: vscode.OutputChannel): void {
@@ -142,7 +143,7 @@ export class DebugPanel {
         );
         vscode.window.onDidChangeActiveColorTheme(() => sendTheme(), null, this.disposables);
         vscode.workspace.onDidChangeConfiguration(e => {
-            if (e.affectsConfiguration('beguile.interpreterTheme')) sendTheme();
+            if (e.affectsConfiguration('Beguilex.interpreterTheme')) sendTheme();
         }, null, this.disposables);
 
         // Messages from WebView
@@ -215,7 +216,8 @@ export class DebugPanel {
             return;
         }
         try {
-            const buffer = fs.readFileSync(this.storyPath);
+            const story = fs.readFileSync(this.storyPath);
+            const buffer = this.isZMachine ? zcodeOf(story) : story;
             // Include the initial breakpoint set IN the startGame message so the
             // webview can set _bglBP BEFORE calling GiLoad.load_run().  Without this,
             // games that have no @read (no blocking I/O) complete their entire execution

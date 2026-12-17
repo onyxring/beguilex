@@ -1,3 +1,8 @@
+#### *Built <ins>WITH</ins> AI* 
+
+(I don't use it all the time, but I <ins>did</ins> with this project)
+
+-----
 # Beguilex — Beguile Language Extension for VS Code
 
 ![Beguile](images/beguileLogo.png)
@@ -23,6 +28,27 @@ This is an experimental preview. The language and compiler are evolving rapidly 
 ## Build & Run
 
 Compile and play .bgl games directly in VS Code using an embedded interpreter panel. Run **Beguile: Play** or **Beguile: Debug** from the Command Palette.
+
+## Publish to the web
+
+Click the entry point's name in the status bar and choose **Export for Web**, or right-click the entry-point file. Beguilex rebuilds the game and writes `<name>-web.zip` next to the story file: a page that plays the game in the browser with the same interpreters as the Play panel (Quixe for Glulx, ZVM for the Z-machine). Any site that hosts HTML games can serve it; on itch.io, upload the zip as the game's file and tick **This file will be played in the browser**.
+
+- The page title and author come from `title` and `author` in `#beguilerSettings`, read from the blorb when `generateBlorb` is on; otherwise the title is the file name.
+- Set `cover` in `#beguilerSettings` to an image in the asset folder to give the blorb a cover (the only image a Z-machine blorb keeps).
+- The colors follow the **Interpreter Theme** setting; `auto` follows the player's light or dark system setting.
+- A plain Inform 6 game works too: set its `.inf` file as the entry point. The page title comes from its `Story` constant and the subtitle from `Headline`.
+- Without VS Code: `node <extension folder>/out/web/packageWeb.js <story file> [--source <.inf>] [--theme auto|light|dark] [--out <zip>]`.
+
+### Publish straight to itch.io
+
+**Publish to itch.io** (in the entry point's status-bar menu or right-click menu) does the export and uploads it to the game's itch.io page. It uses [butler](https://itch.io/docs/butler/), itch.io's upload tool, which you install yourself, like the Inform 6 compiler: these commands appear once `Beguilex.butlerPath` points at it.
+
+1. Create the game's page on itch.io first; publishing can't create it.
+2. The first time, Beguilex asks you to sign in: **Log in with browser**, or paste an API key from itch.io's settings (kept in VS Code's secret storage).
+3. It asks for the page: `yourname/your-game`, or paste the page's address. Each entry point remembers its own page, so one workspace can hold several games.
+4. After the first upload, edit the game on itch.io once: set **Kind of project** to HTML and tick **This file will be played in the browser** on the `html5` upload.
+
+**Beguile: itch.io Pages…** (in the same menus) lists every entry point's page, lets you change, open or remove one, and signs you in or out. The pages are kept in the `Beguilex.itchTargets` workspace setting, so they can be committed with the project.
 
 ## Inform 6 Patches
 
