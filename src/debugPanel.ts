@@ -23,7 +23,7 @@ import * as vscode from 'vscode';
 import * as path   from 'path';
 import * as fs     from 'fs';
 import { resolveIsLight, themeColors } from './themeUtils';
-import { zcodeOf } from './web/playPage';
+import { WEBPAGE_SCRIPT, usesWebPage, zcodeOf } from './web/playPage';
 
 let _outputChannel: vscode.OutputChannel | null = null;
 export function setDebugPanelOutputChannel(ch: vscode.OutputChannel): void {
@@ -347,6 +347,7 @@ export class DebugPanel {
 <script src="${glkoteJs}"></script>
 <script src="${quixeDbgJs}"></script>
 ${isZMachine ? `<script src="${zvmJs}"></script><script src="${zvmDbgJs}"></script>` : ''}
+${usesWebPage(fs.readFileSync(this.storyPath), isZMachine) ? `<script src="${media(...WEBPAGE_SCRIPT.slice(1))}"></script>` : ''}
 
 <script>
 (function () {
@@ -423,7 +424,7 @@ ${isZMachine ? `<script src="${zvmJs}"></script><script src="${zvmDbgJs}"></scri
             var vm = _bglIsZMachine ? ZVM : Quixe;
             var glkOpt = _bglIsZMachine ? { Glk: window.Glk } : {};
 
-            GiLoad.load_run(Object.assign({ vm: vm, use_query_story: false }, glkOpt), storyArray, 'array');
+            GiLoad.load_run(Object.assign({ vm: vm, use_query_story: false }, glkOpt, window.bglGameOptions || {}), storyArray, 'array');
             window.focus();
             focusGameInput(10000);
             /* Prevent GlkOte arrange/timer events from re-entering execute_loop while

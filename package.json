@@ -131,6 +131,17 @@
             "scope": "window",
             "markdownDescription": "The itch.io page each entry point publishes to: the entry point's workspace-relative path → `yourname/your-game`, optionally with `:channel` (default `html5`). **Publish to itch.io** asks the first time; manage them with **Beguile: itch.io Pages…**."
           },
+          "Beguilex.webPreview.network": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "markdownDescription": "Let other devices on your local network open the **Preview Web Page** server (to try the page on a phone). Off: only this computer can."
+          },
+          "Beguilex.webPreview.rebuildOnSave": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "While **Preview Web Page** runs, rebuild the game whenever a source file is saved, restarting the page with the new story. Off: the page restarts when you rebuild (Play, Export or Preview)."
+          },
           "Beguilex.butlerPath": {
             "type": "string",
             "default": "",
@@ -381,6 +392,21 @@
         "icon": "$(rocket)"
       },
       {
+        "command": "beguile.previewWeb",
+        "title": "Beguile: Preview Web Page",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "beguile.stopWebPreview",
+        "title": "Beguile: Stop Web Preview",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "beguile.webPreviewMenu",
+        "title": "Beguile: Web Preview…",
+        "icon": "$(globe)"
+      },
+      {
         "command": "beguile.exportWeb",
         "title": "Beguile: Export for Web",
         "icon": "$(package)"
@@ -441,6 +467,14 @@
       ],
       "commandPalette": [
         {
+          "command": "beguile.webPreviewMenu",
+          "when": "beguile.webPreviewRunning"
+        },
+        {
+          "command": "beguile.stopWebPreview",
+          "when": "beguile.webPreviewRunning"
+        },
+        {
           "command": "beguile.publishItch",
           "when": "beguile.butlerRegistered"
         },
@@ -499,6 +533,16 @@
           "group": "beguile@1"
         },
         {
+          "command": "beguile.previewWeb",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.stopWebPreview",
+          "when": "beguile.webPreviewRunning && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
           "command": "beguile.exportWeb",
           "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
           "group": "beguile@3"
@@ -524,6 +568,16 @@
           "command": "beguile.clearEntryPoint",
           "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
           "group": "beguile@1"
+        },
+        {
+          "command": "beguile.previewWeb",
+          "when": "resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
+        },
+        {
+          "command": "beguile.stopWebPreview",
+          "when": "beguile.webPreviewRunning && resourceExtname =~ /^\\.(bgl|inf)$/i && resourcePath in beguile.entryPointPaths",
+          "group": "beguile@3"
         },
         {
           "command": "beguile.exportWeb",

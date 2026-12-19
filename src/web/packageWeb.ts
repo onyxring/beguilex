@@ -1,15 +1,15 @@
 /**
  * packageWeb.ts
  * Packages a built story as a web page for itch.io ("This file will be played in the browser"):
- * a zip with index.html at its root, the stock Quixe/ZVM interpreter files Beguilex plays with,
- * and the story. No VS Code dependency: also run by tools/package-web.js.
+ * a zip with the page (index.html, from the project's web/ folder) at its root, the stock Quixe/ZVM
+ * interpreter files Beguilex plays with, and the story. No VS Code dependency: also run from the command line.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import {
-    INTERPRETER_FILES, PAGE_BODY, PAGE_CSS, START_SCRIPT, ThemeSetting,
+    INTERPRETER_FILES, PAGE_BODY, PAGE_CSS, START_SCRIPT, WEBPAGE_SCRIPT, usesWebPage, ThemeSetting,
     isZMachineStory, themeColors, themeVars,
 } from './playPage';
 
@@ -25,22 +25,35 @@ export interface PackageOptions {
     nodeModules: string;           // where the quixe and ifvms packages are installed
     theme?: ThemeSetting;          // auto (the player's light/dark setting), light or dark
     outPath?: string;              // default: <story folder>/<stem>-web.zip
+    webDir?: string;               // the page template folder; default: <source folder>/web, or the built-in page without a source
 }
 
 export interface PackageResult extends StoryInfo {
     zipPath: string;
+    webDir?: string;               // the template folder used, if any
+    templateCreated: boolean;      // this export wrote web/index.html
 }
 
-export function packageWeb(o: PackageOptions): PackageResult {
+export interface WebFiles extends StoryInfo {
+    files: [string, Buffer][];     // the package, by path
+    webDir?: string;               // the template folder used, if any
+    templateCreated: boolean;      // this build wrote web/index.html
+}
+
+/** The page, its assets, the interpreter files and the story: what the zip holds, and what the preview serves. */
+export function buildWebFiles(o: PackageOptions): WebFiles {
     const story = fs.readFileSync(o.storyPath);
     const stem = path.basename(o.storyPath, path.extname(o.storyPath));
     const info = storyInfo(story, stem, o.sourcePath);
     const isZ = isZMachineStory(o.storyPath);
     const nm = (file: readonly string[]) => fs.readFileSync(path.join(o.nodeModules, ...file));
     const f = INTERPRETER_FILES;
+    const webDir = o.webDir ?? (o.sourcePath ? path.join(path.dirname(o.sourcePath), 'web') : undefined);
+    const tpl = webDir ? loadWebTemplate(webDir) : builtInTemplate();
+    const bridge = usesWebPage(story, isZ);
 
     const files: [string, Buffer][] = [
-        ['index.html', Buffer.from(exportPage(info, isZ, o.theme ?? 'auto'))],
+        ['index.html', Buffer.from(fillPage(tpl.page, info, isZ, o.theme ?? 'auto', bridge))],
         ['story.js', Buffer.from(`window.bglStory = "${story.toString('base64')}";\n`)],
         ['lib/jquery.min.js', nm(f.jquery)],
         ['lib/glkote.min.js', nm(f.glkote)],
@@ -48,11 +61,19 @@ export function packageWeb(o: PackageOptions): PackageResult {
         ['lib/glkote.css', nm(f.glkoteCss)],
         ['lib/dialog.css', nm(f.dialogCss)],
         ...(isZ ? [['lib/zvm.js', nm(f.zvm)] as [string, Buffer]] : []),
+        ...(bridge ? [['lib/bgl-webpage.js', fs.readFileSync(path.join(o.nodeModules, '..', ...WEBPAGE_SCRIPT))] as [string, Buffer]] : []),
         ['LICENSE.txt', Buffer.from(licenses(o.nodeModules, isZ))],
+        ...tpl.assets,
     ];
+    return { files, webDir, templateCreated: tpl.created, ...info };
+}
+
+export function packageWeb(o: PackageOptions): PackageResult {
+    const { files, ...rest } = buildWebFiles(o);
+    const stem = path.basename(o.storyPath, path.extname(o.storyPath));
     const zipPath = o.outPath ?? path.join(path.dirname(o.storyPath), `${stem}-web.zip`);
     fs.writeFileSync(zipPath, zip(files));
-    return { zipPath, ...info };
+    return { zipPath, ...rest };
 }
 
 // ── metadata ─────────────────────────────────────────────────────────────────
@@ -100,37 +121,102 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 
 // ── the page ─────────────────────────────────────────────────────────────────
 
-function exportPage(info: StoryInfo, isZ: boolean, theme: ThemeSetting): string {
-    const light = themeVars(themeColors(true)), dark = themeVars(themeColors(false));
-    const colors = theme === 'light' ? `:root { ${light} }`
-        : theme === 'dark' ? `:root { ${dark} }`
-        : `:root { ${light} }\n  @media (prefers-color-scheme: dark) { :root { ${dark} } }`;
-    return `<!DOCTYPE html>
+// The page is a template the author owns: <source folder>/web/index.html, written from DEFAULT_PAGE on the first web
+// export and never replaced after that (delete it to get a newer default). Everything else in web/ is copied as-is.
+
+/** The markers Beguilex fills in; the head marker is optional, the other two are required. */
+const MARK_HEAD = '<!-- beguile:head -->', MARK_GAME = '<!-- beguile:game -->', MARK_SCRIPTS = '<!-- beguile:scripts -->';
+
+/** Files the package itself writes, which a web/ folder cannot also supply. */
+const RESERVED = new Set(['index.html', 'story.js', 'LICENSE.txt', 'lib']);
+
+const DEFAULT_PAGE = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, user-scalable=no">
-<title>${escapeHtml(info.title)}</title>
-${info.author ? `<meta name="author" content="${escapeHtml(info.author)}">\n` : ''}${info.headline ? `<meta name="description" content="${escapeHtml(info.headline)}">\n` : ''}<meta name="generator" content="Beguilex">
+<title>{{title}}</title>
+<meta name="author" content="{{author}}">
+<meta name="description" content="{{headline}}">
+${MARK_HEAD}
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+${MARK_GAME}
+${MARK_SCRIPTS}
+</body>
+</html>
+`;
+
+export interface WebTemplate {
+    page: string;                    // index.html, still holding its markers
+    assets: [string, Buffer][];      // every other file in web/, by its path in the package
+    created: boolean;                // written by this export
+}
+
+/** The project's web/ folder, created with the default page when it has no index.html. */
+export function loadWebTemplate(webDir: string): WebTemplate {
+    const index = path.join(webDir, 'index.html');
+    let created = false;
+    if (!fs.existsSync(index)) {
+        fs.mkdirSync(webDir, { recursive: true });
+        fs.writeFileSync(index, DEFAULT_PAGE);
+        const css = path.join(webDir, 'style.css');
+        if (!fs.existsSync(css)) { fs.writeFileSync(css, defaultCss()); }
+        created = true;
+    }
+    const assets: [string, Buffer][] = [];
+    const walk = (dir: string, rel: string) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (e.name.startsWith('.')) { continue; }
+            const r = rel ? `${rel}/${e.name}` : e.name;
+            if (!rel && e.name === 'index.html') { continue; }
+            if (!rel && RESERVED.has(e.name)) { throw new Error(`web/${e.name} clashes with a file the package writes; rename it`); }
+            if (e.isDirectory()) { walk(path.join(dir, e.name), r); }
+            else if (e.isFile()) { assets.push([r, fs.readFileSync(path.join(dir, e.name))]); }
+        }
+    };
+    walk(webDir, '');
+    return { page: fs.readFileSync(index, 'utf8'), assets, created };
+}
+
+/** The built-in template, for a story packaged with no source folder. */
+function builtInTemplate(): WebTemplate {
+    return { page: DEFAULT_PAGE, assets: [['style.css', Buffer.from(defaultCss())]], created: false };
+}
+
+function defaultCss(): string {
+    return `/* The page's styles. Colors come from the --bgl-* custom properties Beguilex sets from the theme;
+   set them here on :root to choose your own. */
+${PAGE_CSS.replace(/^\n/, '').replace(/^  /gm, '')}`;
+}
+
+function fillPage(page: string, info: StoryInfo, isZ: boolean, theme: ThemeSetting, bridge: boolean): string {
+    for (const m of [MARK_GAME, MARK_SCRIPTS]) {
+        if (!page.includes(m)) { throw new Error(`web/index.html has no ${m} marker`); }
+    }
+    const light = themeVars(themeColors(true)), dark = themeVars(themeColors(false));
+    const colors = theme === 'light' ? `:root { ${light} }`
+        : theme === 'dark' ? `:root { ${dark} }`
+        : `:root { ${light} }\n  @media (prefers-color-scheme: dark) { :root { ${dark} } }`;
+    const head = `<meta name="generator" content="Beguilex">
 <link rel="stylesheet" href="lib/glkote.css">
 <link rel="stylesheet" href="lib/dialog.css">
 <style>
   ${colors}
-${stripComments(PAGE_CSS)}
-</style>
-</head>
-<body>
-${PAGE_BODY}
-
-<script src="lib/jquery.min.js"></script>
+</style>`;
+    const scripts = `<script src="lib/jquery.min.js"></script>
 <script src="lib/glkote.min.js"></script>
 <script src="lib/quixe.min.js"></script>
-${isZ ? '<script src="lib/zvm.js"></script>\n' : ''}<script src="story.js"></script>
+${isZ ? '<script src="lib/zvm.js"></script>\n' : ''}${bridge ? '<script src="lib/bgl-webpage.js"></script>\n' : ''}<script src="story.js"></script>
 <script>${stripComments(START_SCRIPT)}</script>
-<script>bglStartGame(window.bglStory, ${isZ});</script>
-</body>
-</html>
-`;
+<script>bglStartGame(window.bglStory, ${isZ});</script>`;
+    const fields: Record<string, string> = { title: info.title, author: info.author, headline: info.headline };
+    return page
+        .replace(/\{\{\s*(title|author|headline)\s*\}\}/g, (_, k: string) => escapeHtml(fields[k]))
+        .split(MARK_HEAD).join(head)
+        .split(MARK_GAME).join(PAGE_BODY.trim())
+        .split(MARK_SCRIPTS).join(scripts);
 }
 
 /** CSS or script without its comments (and the blank lines they leave): the player gets no
@@ -220,15 +306,15 @@ function zip(files: [string, Buffer][]): Buffer {
 }
 
 // ── command line ─────────────────────────────────────────────────────────────
-//   node out/web/packageWeb.js <story file> [--source <.inf>] [--theme auto|light|dark] [--out <zip>]
+//   node out/web/packageWeb.js <story file> [--source <file>] [--web <folder>] [--theme auto|light|dark] [--out <zip>]
 
 if (require.main === module) {
     const args = process.argv.slice(2);
     const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
-    const theme = opt('--theme'), out = opt('--out'), source = opt('--source');
+    const theme = opt('--theme'), out = opt('--out'), source = opt('--source'), web = opt('--web');
     const storyPath = args[0];
     if (!storyPath || (theme && !['auto', 'light', 'dark'].includes(theme))) {
-        console.error('usage: node packageWeb.js <story file> [--source <.inf>] [--theme auto|light|dark] [--out <zip>]');
+        console.error('usage: node packageWeb.js <story file> [--source <file>] [--web <folder>] [--theme auto|light|dark] [--out <zip>]');
         process.exit(2);
     }
     const r = packageWeb({
@@ -237,6 +323,8 @@ if (require.main === module) {
         nodeModules: path.join(__dirname, '..', '..', 'node_modules'),
         theme: theme as ThemeSetting | undefined,
         outPath: out && path.resolve(out),
+        webDir: web && path.resolve(web),
     });
+    if (r.templateCreated) { console.log(`Created ${path.join(r.webDir!, 'index.html')}: edit it to change the page`); }
     console.log(`${r.zipPath}\n  "${r.title}"${r.author ? ` by ${r.author}` : ''}`);
 }

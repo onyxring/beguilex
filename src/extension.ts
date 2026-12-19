@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { registerItch } from './web/itch';
+import { registerWebPreview, notifyStoryBuilt } from './webPreview';
+import { themeSetting } from './themeUtils';
 import { registerI6PatchCommands } from './i6Patch';
 import * as path from 'path';
 import * as cp from 'child_process';
@@ -187,6 +189,7 @@ async function buildStory(bglPath: string): Promise<{ built: boolean; storyPath?
     if (!storyPath) {
         vscode.window.showErrorMessage('Could not locate compiled story file. Check beguiler output.');
     }
+    if (built && storyPath) { notifyStoryBuilt(bglPath, storyPath); }
     return { built, storyPath };
 }
 
@@ -352,6 +355,9 @@ export function activate(context: vscode.ExtensionContext) {
                 nodeModules: path.join(context.extensionPath, 'node_modules'),
                 theme: themeSetting(),
             });
+            if (r.templateCreated && r.webDir) {
+                outputChannel.appendLine(`Created the web page ${path.join(r.webDir, 'index.html')}: edit it, and anything else in web/, to change the page. Delete it to get the current default.`);
+            }
             outputChannel.appendLine(`Web package: ${r.zipPath}  ("${r.title}"${r.author ? ` by ${r.author}` : ''})`);
             return r;
         } catch (e) {
@@ -369,6 +375,13 @@ export function activate(context: vscode.ExtensionContext) {
             `Packaged "${r.title}" for the web: ${path.basename(r.zipPath)}`, 'Reveal');
         if (pick === 'Reveal') { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.zipPath)); }
     }));
+
+    registerWebPreview(context, {
+        output: outputChannel,
+        resolveSource: sourceFor,
+        buildStory: async (source) => { const { built, storyPath } = await buildStory(source); return built ? storyPath : undefined; },
+        themeSetting: () => themeSetting(),
+    });
 
     registerItch(context, {
         output: outputChannel,
@@ -741,6 +754,7 @@ export function activate(context: vscode.ExtensionContext) {
                 { label: '$(debug-alt) Debug', command: 'beguile.debug' },
                 { label: '$(play) Rebuild and Play', command: 'beguile.play' },
                 { label: 'Publish', kind: vscode.QuickPickItemKind.Separator },
+                { label: '$(globe) Preview Web Page', command: 'beguile.previewWeb' },
                 { label: '$(package) Export for Web', command: 'beguile.exportWeb' },
                 ...(butler ? [
                     { label: '$(cloud-upload) Publish to itch.io', command: 'beguile.publishItch' },

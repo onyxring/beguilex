@@ -52,6 +52,15 @@ export function zcodeOf(b: Buffer): Buffer {
     return b;
 }
 
+/** The signature a story carries when it includes <extensions/stdlib/webPage>: its pages then get
+ *  media/bgl-webpage.js, the page's half of that extension. Glulx only. */
+export const WEBPAGE_SIGNATURE = 'BGL-WEBPAGE/1';
+export const WEBPAGE_SCRIPT = ['media', 'bgl-webpage.js'] as const;   // under the extension folder
+
+export function usesWebPage(story: Buffer, isZMachine: boolean): boolean {
+    return !isZMachine && story.includes(WEBPAGE_SIGNATURE, 0, 'latin1');
+}
+
 /** The interpreter files, as paths under node_modules. ZVM is needed only for Z-machine stories. */
 export const INTERPRETER_FILES = {
     jquery:    ['quixe', 'src', 'quixe', 'lib', 'jquery-1.12.4.min.js'],
@@ -208,7 +217,8 @@ export const START_SCRIPT = `
         var vm = isZMachine ? ZVM : Quixe;
         var glkOpt = isZMachine ? { Glk: window.Glk } : {};
 
-        GiLoad.load_run(Object.assign({ vm: vm, use_query_story: false, set_page_title: false }, glkOpt), storyArray, 'array');
+        // window.bglGameOptions: extra GiLoad options a host page sets (the web preview turns on autosave).
+        GiLoad.load_run(Object.assign({ vm: vm, use_query_story: false, set_page_title: false }, glkOpt, window.bglGameOptions || {}), storyArray, 'array');
         window.focus();
         window.bglFocusGameInput(10000);
     };

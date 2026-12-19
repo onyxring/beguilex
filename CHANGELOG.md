@@ -7,6 +7,24 @@
   same interpreters as the Play panel, ready to upload to itch.io.
   The page's title and author come from `#beguilerSettings`; its colors follow the
   Interpreter Theme setting. The packager also runs from the command line.
+- The exported page is the author's own: the first export writes `web/index.html` and
+  `web/style.css` next to the game's source, and every export after that uses them as
+  they are. Everything else in `web/` (images, styles, scripts) goes into the package.
+  The page's `{{title}}`, `{{author}}` and `{{headline}}`, and its
+  `<!-- beguile:head -->`, `<!-- beguile:game -->` and `<!-- beguile:scripts -->` markers,
+  are filled in at export. Delete `web/index.html` to get the current default page.
+- **Preview Web Page** (entry point's status-bar menu or right-click menu) builds the
+  game and serves its web page from a local server. A CSS change in `web/` appears in
+  the page at once, with the game still running; any other change in `web/` reloads the
+  page, and a Glulx game resumes where it was. Rebuilding the game restarts the page
+  with the new story. A status-bar item opens, copies the address of, or stops the
+  preview. `Beguilex.webPreview.network` lets a phone on the local network open it;
+  `Beguilex.webPreview.rebuildOnSave` rebuilds on every source save. Exported pages
+  never carry the preview's script.
+- Pages of games that include `<extensions/stdlib/webPage>` (Export, Preview, Play and
+  Debug) get `bgl-webpage.js`, its page-side half: the game can put markup on its page or
+  run script there, and the page can send the game messages with `bglWebPage.send()`.
+  The interpreters themselves are unchanged; other games' pages are exactly as before.
 - **Publish to itch.io** builds, packages and uploads the game to its itch.io page
   with butler, itch.io's upload tool, once `Beguilex.butlerPath` points at an
   installed copy. Each entry point has its own page (the `Beguilex.itchTargets`

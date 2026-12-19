@@ -25,7 +25,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import { resolveIsLight, themeColors } from './themeUtils';
-import { INTERPRETER_FILES, PAGE_BODY, PAGE_CSS, START_SCRIPT, isZMachineStory, themeVars } from './web/playPage';
+import { INTERPRETER_FILES, PAGE_BODY, PAGE_CSS, START_SCRIPT, WEBPAGE_SCRIPT, isZMachineStory, themeVars, usesWebPage } from './web/playPage';
 
 export class GamePanel {
     static readonly viewType = 'beguile.gamePanel';
@@ -76,7 +76,7 @@ export class GamePanel {
     ) {
         this.panel = panel;
         this.context = context;
-        this.panel.webview.html = this.buildHtml(context, isZMachine);
+        this.panel.webview.html = this.buildHtml(context, isZMachine, storyPath);
         this.panel.onDidDispose(() => {
             if (GamePanel.current === this) { GamePanel.current = undefined; }
             this.dispose();
@@ -122,7 +122,7 @@ export class GamePanel {
         }, null, this.disposables);
     }
 
-    private buildHtml(context: vscode.ExtensionContext, isZMachine: boolean): string {
+    private buildHtml(context: vscode.ExtensionContext, isZMachine: boolean, storyPath: string): string {
         const w = this.panel.webview;
         const nm = (file: readonly string[]): vscode.Uri =>
             w.asWebviewUri(vscode.Uri.file(path.join(context.extensionPath, 'node_modules', ...file)));
@@ -156,6 +156,7 @@ ${PAGE_BODY}
 <script src="${nm(f.glkote)}"></script>
 <script src="${nm(f.quixe)}"></script>
 ${isZMachine ? `<script src="${nm(f.zvm)}"></script>` : ''}
+${usesWebPage(fs.readFileSync(storyPath), isZMachine) ? `<script src="${w.asWebviewUri(vscode.Uri.file(path.join(context.extensionPath, ...WEBPAGE_SCRIPT)))}"></script>` : ''}
 <script>${START_SCRIPT}</script>
 
 <script>
